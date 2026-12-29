@@ -66,6 +66,7 @@ export interface ArticleListParams {
   /** any=任一标签；all=同时包含全部 */
   tag_match?: 'any' | 'all'
   has_content?: boolean
+  /** 在分页前排除 AI 判定为 hide 的文章，使 total 与列表一致 */
   hide_ai_filtered?: boolean
 }
 

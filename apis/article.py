@@ -433,6 +433,7 @@ async def get_articles(
     search: Optional[str] = Query(None, description="标题关键词，空格/|/- 拆成多词，满足任一词即匹配"),
     mp_id: Optional[str] = Query(None, description="仅返回指定公众号 mp_id 的文章"),
     has_content: bool = Query(False, description="true 时只查含正文 content 的记录"),
+    hide_ai_filtered: bool = Query(False, description="true 时在分页前排除 AI 判定为 hide 的文章"),
     publish_from: Optional[int] = Query(
         None,
         description="发布时间下界（含）。数值 < 10^12 视为秒，否则为毫秒",
@@ -471,7 +472,7 @@ async def get_articles(
         return success_response({"list": [], "total": 0})
 
     # 生成缓存键（含新增筛选条件）
-    cache_key = f"articles:{get_cache_key(offset, limit, status, mp_id, search, has_content, time_low, time_high, resolved_tags, tag_match.value)}"
+    cache_key = f"articles:{get_cache_key(offset, limit, status, mp_id, search, has_content, hide_ai_filtered, time_low, time_high, resolved_tags, tag_match.value)}"
 
     # 尝试从缓存获取
     cached_result = get_cache(cache_key)
@@ -481,12 +482,24 @@ async def get_articles(
     session = DB.get_session()
     try:
         from core.models.article_tags import ArticleTag
+        from core.models.article_ai_filter import ArticleAiFilter
 
         # 构建查询条件
         # 统一使用 ArticleBase 进行查询（包含 status 字段）
         query = session.query(ArticleBase)
         if has_content:
             query = session.query(Article)
+
+        if hide_ai_filtered:
+            query = query.outerjoin(
+                ArticleAiFilter,
+                ArticleAiFilter.article_id == ArticleBase.id,
+            ).filter(
+                or_(
+                    ArticleAiFilter.decision.is_(None),
+                    ArticleAiFilter.decision != "hide",
+                )
+            )
 
         # 默认过滤已删除的文章（除非明确指定 status 参数）
         if status:
@@ -527,10 +540,13 @@ async def get_articles(
                 )
                 query = query.filter(ArticleBase.id.in_(subq))
 
-        # 获取总数
+        # 获取总数（筛选条件必须在 count 与分页前应用）
         total = query.count()
-        query = query.order_by(ArticleBase.publish_time.desc()).offset(offset).limit(limit)
-        # 分页查询（按发布时间降序）
+        query = query.order_by(
+            ArticleBase.publish_time.desc(),
+            ArticleBase.id.desc(),
+        ).offset(offset).limit(limit)
+        # 分页查询（按发布时间、ID 降序，保证同时间戳分页稳定）
         articles = query.all()
 
         try:
@@ -554,7 +570,6 @@ async def get_articles(
         # 批量查询优化：一次性获取所有需要的数据
         from core.models.feed import Feed
         from core.models.tags import Tags as TagsModel
-        from core.models.article_ai_filter import ArticleAiFilter
         
         # 1. 批量查询公众号信息
         article_ids = [a.id for a in articles]

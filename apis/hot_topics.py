@@ -296,9 +296,6 @@ async def get_hot_topic_run(
         ).all()
         article_details = []
         for art in articles:
-            article_refs_detail = db.query(HotTopicArticle).filter(
-                HotTopicArticle.article_id == art.id
-            ).first()
             article_details.append({
                 "id": art.id,
                 "title": art.title,

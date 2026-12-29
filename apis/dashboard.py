@@ -159,6 +159,7 @@ async def get_dashboard_stats(
         
         recent_articles_with_tags = session.query(
             Article.id,
+            Article.publish_time.label('publish_time'),
             # 优先使用 article_publish_date，如果为 NULL 则从 Article.publish_time 转换
             case(
                 (ArticleTag.article_publish_date.isnot(None), ArticleTag.article_publish_date),
@@ -187,9 +188,8 @@ async def get_dashboard_stats(
                     filtered_articles.append(row)
             else:
                 # 如果没有 tag_date，尝试从 publish_time 转换
-                article = session.query(Article).filter(Article.id == row.id).first()
-                if article and article.publish_time:
-                    publish_timestamp = article.publish_time
+                publish_timestamp = row.publish_time
+                if publish_timestamp:
                     if publish_timestamp < 10000000000:
                         publish_dt = datetime.fromtimestamp(publish_timestamp)
                     else:

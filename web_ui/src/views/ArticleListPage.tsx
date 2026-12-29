@@ -103,6 +103,7 @@ const ArticleListPage: React.FC = () => {
   const [jumpPageInput, setJumpPageInput] = useState('1')
   const [statusUpdatingIds, setStatusUpdatingIds] = useState<string[]>([])
   const [articleDetailLoading, setArticleDetailLoading] = useState(false)
+  const loadArticlesRequestRef = useRef(0)
   const exportModalRef = React.useRef<any>(null)
   const aiFilterControlRef = useRef<'running' | 'paused' | 'stopped'>('running')
   const articleModalVisibleRef = useRef(articleModalVisible)
@@ -124,15 +125,22 @@ const ArticleListPage: React.FC = () => {
     }
   }
 
+  const resetPage = () => {
+    setPagination(prev => prev.current === 1 ? prev : { ...prev, current: 1 })
+  }
+
   const loadArticles = async () => {
+    const requestId = ++loadArticlesRequestRef.current
     setLoading(true)
     try {
       const res = await getArticles({
         page: pagination.current - 1,
         pageSize: pagination.pageSize,
         search: searchText,
-        mp_id: mpId || undefined
+        mp_id: mpId || undefined,
+        hide_ai_filtered: hideAiFiltered
       }) as unknown as ArticleListResult
+      if (requestId !== loadArticlesRequestRef.current) return
       let list: Article[] = []
       let total = 0
       if (Array.isArray(res)) { list = res; total = res.length }
@@ -140,14 +148,20 @@ const ArticleListPage: React.FC = () => {
         list = (res as any)?.list || (res as any)?.data?.list || []
         total = (res as any)?.total || (res as any)?.data?.total || 0
       }
-      const visibleList = hideAiFiltered ? list.filter(item => item.ai_filter_status !== 'hide') : list
-      setArticles(visibleList)
+      const lastPage = Math.max(1, Math.ceil(total / pagination.pageSize))
+      if (pagination.current > lastPage) {
+        setPagination(prev => ({ ...prev, total, current: lastPage }))
+        setArticles([])
+        return
+      }
+      setArticles(list)
       setPagination(prev => ({ ...prev, total }))
-      setSelectedRowKeys(prev => prev.filter(id => visibleList.some(item => String(item.id) === id)))
+      setSelectedRowKeys(prev => prev.filter(id => list.some(item => String(item.id) === id)))
     } catch (error: any) {
+      if (requestId !== loadArticlesRequestRef.current) return
       toast({ variant: "destructive", title: t('common.error'), description: error.message || t('articles.messages.fetchFailed') })
     } finally {
-      setLoading(false)
+      if (requestId === loadArticlesRequestRef.current) setLoading(false)
     }
   }
 
@@ -726,14 +740,14 @@ const ArticleListPage: React.FC = () => {
                 <Input
                   placeholder={t('common.search')}
                   value={searchText}
-                  onChange={(e) => setSearchText(e.target.value)}
+                  onChange={(e) => { setSearchText(e.target.value); resetPage() }}
                   className="pl-10"
                 />
               </div>
               <div className="flex items-center gap-3 w-full md:w-auto">
                 <Select
                   value={mpId || "__all__"}
-                  onValueChange={(value) => setMpId(value === "__all__" ? "" : value)}
+                  onValueChange={(value) => { setMpId(value === "__all__" ? "" : value); resetPage() }}
                 >
                   <SelectTrigger className="w-full md:w-[200px]">
                     <SelectValue placeholder={t('common.all')} />
@@ -750,7 +764,7 @@ const ArticleListPage: React.FC = () => {
                 <Button
                   variant="outline"
                   size="icon"
-                  onClick={() => { setSearchText(''); setMpId(''); }}
+                  onClick={() => { setSearchText(''); setMpId(''); resetPage() }}
                 >
                   <RotateCcw className="h-4 w-4" />
                 </Button>
@@ -759,7 +773,7 @@ const ArticleListPage: React.FC = () => {
 
             <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 rounded-lg border bg-muted/30 px-4 py-3">
               <div className="flex items-center gap-3">
-                <Switch checked={hideAiFiltered} onCheckedChange={setHideAiFiltered} />
+                <Switch checked={hideAiFiltered} onCheckedChange={(checked) => { setHideAiFiltered(checked); resetPage() }} />
                 <div>
                   <div className="text-sm font-medium">{t('articles.aiFilter.hideLabel')}</div>
                   <div className="text-xs text-muted-foreground">{t('articles.aiFilter.hideDesc')}</div>

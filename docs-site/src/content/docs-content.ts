@@ -2379,7 +2379,7 @@ Merge Suggestion 是 AI 分析后给出的标签合并建议：
   - RSS 地址（有则显示）
 
 - **操作按钮**：
-  - **刷新**：立即抓取该订阅的最新文章（\`/feed/mp/{mp_id}\`）
+  - **刷新**：立即抓取该订阅的最新文章（\`/feed/{mp_id}\`）
   - **编辑**：弹出编辑弹窗
   - **删除**：确认后删除
 
@@ -2423,7 +2423,7 @@ Merge Suggestion 是 AI 分析后给出的标签合并建议：
 
 - 刷新操作有 60 秒防抖限制，防止频繁请求
 - 删除订阅会级联删除该订阅下的所有文章
-- RSS 地址由后端动态生成，格式为 \`/feed/mp/{mp_id}.rss\`
+- RSS 地址由后端动态生成，格式为 \`/feed/{mp_id}.rss\`
 - 订阅状态为 \`status=1\` 表示启用，\`status=0\` 表示禁用
 - 左侧列表选中状态通过 URL 参数同步（如 \`/subscriptions/{mp_id}\`）
 
@@ -2440,7 +2440,7 @@ Merge Suggestion 是 AI 分析后给出的标签合并建议：
 
 - **添加订阅**（\`/add-subscription\`）：通过文章链接提取公众号、手动输入、导入/导出 CSV
 - **文章列表**（\`/articles\`）：按公众号筛选文章
-- **RSS**：\`/feed/mp/{mp_id}.{format}\` 获取该订阅的 RSS Feed
+- **RSS**：\`/feed/{mp_id}.{format}\` 获取该订阅的 RSS Feed
 - **消息任务**：可以为订阅配置定时抓取任务，通过 \`mps_id\` 指定订阅
 `,
   "docs/ui/settings": `# 设置页
@@ -3058,7 +3058,7 @@ Merge Suggestion 是 AI 分析后给出的标签合并建议：
 - **JSON**：JSON Feed 格式
 
 链接规则：
-- 选中公众号时：\`/feed/mp/{mp_id}.{format}\`
+- 选中公众号时：\`/feed/{mp_id}.{format}\`
 - 未选公众号（全部）：\`/feed/all.{format}\`
 
 ## 4. 常见操作
@@ -3121,7 +3121,7 @@ Merge Suggestion 是 AI 分析后给出的标签合并建议：
 
 ## 7. 关联功能
 
-- **RSS 输出**：\`/feed/mp/{mp_id}.{format}\` 或 \`/feed/all.{format}\`
+- **RSS 输出**：\`/feed/{mp_id}.{format}\` 或 \`/feed/all.{format}\`
 - **标签管理**：标签在文章列表页提取，汇总到标签管理页面
 - **AI 筛选**：筛选结果影响文章显示，过滤标签状态存储在 \`article_ai_filters\` 表
 - **消息任务**：RSS 是被动的信息拉取，消息任务是主动的通知推送
@@ -3834,9 +3834,9 @@ class MessageTask:
 ### 4.1 路由入口
 
 \`\`\`
-GET /feed/mp/{mp_id}.rss   → RSS 2.0
-GET /feed/mp/{mp_id}.atom  → ATOM
-GET /feed/mp/{mp_id}.json  → JSON Feed
+GET /feed/{mp_id}.rss   → RSS 2.0
+GET /feed/{mp_id}.atom  → ATOM
+GET /feed/{mp_id}.json  → JSON Feed
 GET /feed/all.rss           → 全部订阅的 RSS（未指定 mp_id）
 \`\`\`
 
@@ -3992,7 +3992,7 @@ notice:
 
 | 资源 | 页面 | API |
 |---|---|---|
-| RSS Feed | 文章列表页右上角 RSS 按钮 | \`GET /feed/mp/{mp_id}.{format}\` |
+| RSS Feed | 文章列表页右上角 RSS 按钮 | \`GET /feed/{mp_id}.{format}\` |
 | 消息任务 | \`/message-tasks\` | \`apis/message_task.py\` |
 | 消息任务执行 | 消息任务页"测试"/"执行"按钮 | \`POST /message_tasks/{id}/run\` |
 | 调度器状态 | 设置页"定时抓取任务"卡片 | \`GET /api/sys_info\` |

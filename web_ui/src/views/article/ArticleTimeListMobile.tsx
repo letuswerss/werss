@@ -8,6 +8,7 @@ import { useToast } from '@/hooks/use-toast'
 import { Eye, Loader2, Search } from 'lucide-react'
 import { Avatar } from '@/utils/constants'
 import { formatDateTime } from '@/utils/date'
+import { sanitizeArticleHtml } from '@/utils/sanitize'
 import { getArticles, getArticleDetail } from '@/api/article'
 import { getSubscriptions } from '@/api/subscription'
 
@@ -371,7 +372,7 @@ const ArticleTimeListMobile: React.FC = () => {
               </a>
               <span className="ml-4">更新时间：{currentArticle.time}</span>
             </div>
-            <div className="mt-4" dangerouslySetInnerHTML={{ __html: currentArticle.content }} />
+            <div className="mt-4" dangerouslySetInnerHTML={{ __html: sanitizeArticleHtml(currentArticle.content) }} />
             <div className="mt-5 text-muted-foreground text-right">
               {currentArticle.time}
             </div>

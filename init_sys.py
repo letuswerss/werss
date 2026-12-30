@@ -9,32 +9,32 @@ import time
 import os
 from core.print import print_info, print_error
 def init_user(_db: Db):
-    try:
-      # 优先使用 WERSS_USERNAME/WERSS_PASSWORD，兼容 USERNAME/PASSWORD
-      username = os.getenv("WERSS_USERNAME") or os.getenv("USERNAME", "admin")
-      password = os.getenv("WERSS_PASSWORD") or os.getenv("PASSWORD", "admin@123")
-      session=_db.get_session()
-      # 检查用户是否已存在
-      existing_user = session.query(User).filter(User.username == username).first()
-      if existing_user:
-          # 如果用户已存在，更新密码
-          existing_user.password_hash = pwd_context.hash(password)
-          session.commit()
-          print_info(f"用户已存在，已更新密码。请使用以下凭据登录：{username}")
-      else:
-          # 如果用户不存在，创建新用户
-          session.add(User(
-              id=0,
+    username = os.getenv("WERSS_USERNAME")
+    password = os.getenv("WERSS_PASSWORD")
+    if not username or not password:
+        raise RuntimeError("首次初始化必须设置 WERSS_USERNAME 与 WERSS_PASSWORD，拒绝使用默认密码")
 
-              
-              username=username,
-              password_hash=pwd_context.hash(password),
-              ))
-          session.commit()
-          print_info(f"初始化用户成功,请使用以下凭据登录：{username}")
+    session = _db.get_session()
+    try:
+        existing_user = session.query(User).filter(User.username == username).first()
+        if existing_user:
+            # 已存在用户不重置密码，避免每次启动覆盖管理员凭据。
+            print_info(f"用户 {username} 已存在，保留原密码")
+            return
+
+        session.add(User(
+            id=0,
+            username=username,
+            password_hash=pwd_context.hash(password),
+        ))
+        session.commit()
+        print_info(f"初始化用户成功: {username}")
     except Exception as e:
+        session.rollback()
         print_error(f"Init user error: {str(e)}")
-        pass
+        raise
+    finally:
+        session.close()
 def sync_models():
      # 同步模型到表结构
          DB.create_tables()

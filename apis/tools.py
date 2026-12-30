@@ -3,6 +3,7 @@ from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 from pydantic import BaseModel, Field
 from core.auth import get_current_user
+from core.path_utils import resolve_within_root
 from core.db import DB
 from .base import success_response, error_response,BaseResponse
 from datetime import datetime
@@ -517,34 +518,37 @@ async def export_articles(
 
 @router.get("/export/download", summary="下载导出文件")
 async def download_export_file(
-    filename: str = Query(..., description="文件名"),
-    mp_id: Optional[str] = Query(None, description="公众号ID"),
+    filename: str = Query(..., min_length=1, description="文件名"),
+    mp_id: str = Query(..., min_length=1, description="公众号ID"),
     delete_after_download: bool = Query(False, description="下载后删除文件"),
-    # current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(get_current_user)
 ):
-    """
-    下载导出的文件
-    """
+    """下载当前用户有权限访问的导出文件。"""
     try:
-        file_path = f"./data/docs/{mp_id}/{filename}"
-        
-        if not os.path.exists(file_path):
+        docs_root = os.path.realpath("./data/docs")
+        mp_root = resolve_within_root(docs_root, mp_id)
+        file_path = resolve_within_root(mp_root, filename)
+
+        if not os.path.isfile(file_path):
             raise HTTPException(status_code=404, detail="文件不存在")
-        
+
         def cleanup_file():
-            """后台任务：删除临时文件"""
+            """后台任务：删除临时文件。"""
             try:
-                if os.path.exists(file_path) and delete_after_download:
+                if delete_after_download and os.path.exists(file_path):
                     os.remove(file_path)
-            except Exception:
+            except OSError:
                 pass
-        
+
         return FileResponse(
             path=file_path,
-            filename=filename,
+            filename=os.path.basename(file_path),
             background=BackgroundTask(cleanup_file)
         )
-        
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
     except Exception as e:
         return error_response(500, f"下载失败: {str(e)}")
 
@@ -558,39 +562,37 @@ async def list_export_files(
     """
     try:
         from .ver import API_VERSION
-        safe_root = os.path.abspath(os.path.normpath("./data/docs"))
-        # Ensure mp_id is not None or empty
-       
-        export_path = os.path.abspath(os.path.join(safe_root, mp_id or ""))
-        # Validate that export_path is within safe_root
-        if not export_path.startswith(safe_root):
+        safe_root = os.path.realpath("./data/docs")
+        try:
+            export_path = resolve_within_root(safe_root, mp_id or "")
+        except ValueError:
             return success_response([])
-        if not os.path.exists(export_path):
+        if not os.path.isdir(export_path):
             return success_response([])
-        # Check directory permissions
         if not os.access(export_path, os.R_OK):
             return error_response(403, "无权限访问该目录")
         files = []
         for root, _, filenames in os.walk(export_path):
-            # Ensure root is also within safe_root, in case of symlinks or traversal
-            root_norm = os.path.abspath(root)
-            if not root_norm.startswith(safe_root):
+            try:
+                resolve_within_root(safe_root, os.path.relpath(root, safe_root))
+            except ValueError:
                 continue
             for filename in filenames:
                 if filename.endswith('.zip'):
                     file_path = os.path.join(root, filename)
                     try:
-                        file_stat = os.stat(file_path)
-                        file_path = os.path.relpath(file_path, export_path)
+                        safe_file_path = resolve_within_root(safe_root, os.path.relpath(file_path, safe_root))
+                        file_stat = os.stat(safe_file_path)
+                        file_path = os.path.relpath(safe_file_path, export_path)
                         files.append({
-                        "filename": filename,
-                        "size": file_stat.st_size,
-                        "created_time": datetime.fromtimestamp(file_stat.st_ctime).isoformat(),
-                        "modified_time": datetime.fromtimestamp(file_stat.st_mtime).isoformat(),
-                        "path": file_path,
-                        "download_url": f"{API_VERSION}/tools/export/download?mp_id={mp_id}&filename={file_path}"  # 下载链接
-                    })
-                    except PermissionError:
+                            "filename": filename,
+                            "size": file_stat.st_size,
+                            "created_time": datetime.fromtimestamp(file_stat.st_ctime).isoformat(),
+                            "modified_time": datetime.fromtimestamp(file_stat.st_mtime).isoformat(),
+                            "path": file_path,
+                            "download_url": f"{API_VERSION}/tools/export/download?mp_id={mp_id or ''}&filename={file_path}"
+                        })
+                    except (PermissionError, ValueError):
                         continue
                
         
@@ -629,13 +631,12 @@ async def delete_export_file(
         if not request.filename :
             return error_response(400, "文件名和公众号ID不能为空")
         
-        # 构建文件路径并做路径归一化及安全检测
-        base_path = os.path.realpath(f"./data/docs/{request.mp_id}/")
-        unsafe_path = os.path.join(base_path, request.filename)
-        safe_path = os.path.realpath(os.path.normpath(unsafe_path))
-        
-        # 安全检查：确保文件在指定目录内，防止路径遍历攻击
-        if not safe_path.startswith(base_path):
+        # 构建文件路径并做真实路径边界校验，防止路径遍历与同前缀兄弟目录绕过。
+        docs_root = os.path.realpath("./data/docs")
+        try:
+            mp_root = resolve_within_root(docs_root, request.mp_id)
+            safe_path = resolve_within_root(mp_root, request.filename)
+        except ValueError:
             return error_response(403, "无权限删除该文件")
         
         # 只允许删除.zip文件

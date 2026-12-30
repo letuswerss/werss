@@ -2,6 +2,7 @@ import yaml
 import sys
 import os
 import argparse
+import base64
 from string import Template
 from core.print import print_warning, print_error,print_info
 from .file import FileCrypto
@@ -81,14 +82,16 @@ class Config:
         self._init_encryption()
         
     def _init_encryption(self):
-        """初始化加密设置"""
-        key = os.getenv('ENCRYPTION_KEY', 'store.csol.store.werss')  # 默认密钥
+        """初始化加密设置。"""
+        key = os.getenv("ENCRYPTION_KEY")
         if self.encryption_enabled:
+            if not key:
+                raise RuntimeError("启用配置加密时必须设置 ENCRYPTION_KEY")
             try:
                 self.crypto = FileCrypto(key)
             except Exception as e:
                 print(f"加密初始化失败: {e}")
-                self.encryption_enabled = False
+                raise
     def parse_args(self):
         parser = argparse.ArgumentParser()
         parser.add_argument('-config', help='配置文件', default='config.yaml')
@@ -97,28 +100,31 @@ class Config:
         args, _ = parser.parse_known_args()
         return args
     def _encrypt(self, data):
-        """加密数据"""
+        """加密数据，并用 Base64 编码为可安全写入 YAML 的文本。"""
         if not self.encryption_enabled or not hasattr(self, 'crypto'):
             return data
         try:
-            if isinstance(data, str):
-                return self.crypto.encrypt(data.encode('utf-8')).decode('utf-8')
-            return self.crypto.encrypt(data).decode('utf-8')
+            raw = data.encode('utf-8') if isinstance(data, str) else data
+            return base64.b64encode(self.crypto.encrypt(raw)).decode('ascii')
         except Exception as e:
             print(f"加密失败: {e}")
-            return data
+            raise
 
     def _decrypt(self, data):
-        """解密数据"""
+        """解密 Base64 文本；兼容历史上误落盘的明文配置。"""
         if not self.encryption_enabled or not hasattr(self, 'crypto'):
             return data
         try:
-            if isinstance(data, str):
-                return self.crypto.decrypt(data.encode('utf-8')).decode('utf-8')
-            return self.crypto.decrypt(data).decode('utf-8')
+            raw = data.encode('utf-8') if isinstance(data, str) else data
+            try:
+                decoded = base64.b64decode(raw, validate=True)
+            except Exception:
+                # 旧版本加密失败时会静默写入明文，保持可读。
+                return data
+            return self.crypto.decrypt(decoded).decode('utf-8')
         except Exception as e:
             print(f"解密失败: {e}")
-            return data  # 解密失败返回原始数据
+            raise
 
     def save_config(self):
         config_to_save = self.config.copy()

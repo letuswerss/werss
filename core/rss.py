@@ -3,22 +3,19 @@ from datetime import datetime, timedelta, timezone
 import os
 import json
 from core.content_format import format_content
+from core.path_utils import resolve_within_root
 class RSS:
     cache_dir = os.path.normpath("data/cache/rss")
     content_cache_dir = os.path.normpath("data/cache/content")
     rss_file="all"
     
     def __init__(self, name:str="all",cache_dir: str = None,ext:str="rss"):
-        if cache_dir is not None:
-            self.cache_dir = cache_dir
-        self.ext=ext    
+        self.cache_dir = os.path.realpath(cache_dir or self.cache_dir)
+        self.content_cache_dir = os.path.realpath(self.content_cache_dir)
+        self.ext=ext
         os.makedirs(self.cache_dir, exist_ok=True)
         os.makedirs(self.content_cache_dir, exist_ok=True)
-        normalized_path = os.path.normpath(f"{self.cache_dir}/{name}.{ext}")
-        if not normalized_path.startswith(self.cache_dir):
-            raise ValueError("Invalid file path: Path traversal detected.")
-        self.rss_file = normalized_path
-        pass
+        self.rss_file = resolve_within_root(self.cache_dir, f"{name}.{self.ext}")
     def get_type(self):
         if self.ext in ["rss","atom","md","txt"]:
             return "application/xml"
@@ -29,18 +26,14 @@ class RSS:
     def cache_content(self, content_id: str, content: dict):
         """缓存文章内容"""
         content["content"]=self.add_logo_prefix_to_urls(content["content"])
-        content_path = os.path.normpath(f"{self.content_cache_dir}/{content_id}.json")
-        if not content_path.startswith(self.content_cache_dir):
-            raise ValueError("Invalid content path: Path traversal detected.")
+        content_path = resolve_within_root(self.content_cache_dir, f"{content_id}.json")
         
         with open(content_path, "w", encoding="utf-8") as f:
             json.dump(content, f, ensure_ascii=False, indent=2)
 
     def get_cached_content(self, content_id: str) -> dict:
         """获取缓存的文章内容"""
-        content_path = os.path.normpath(f"{self.content_cache_dir}/{content_id}.json")
-        if not content_path.startswith(self.content_cache_dir):
-            raise ValueError("Invalid content path: Path traversal detected.")
+        content_path = resolve_within_root(self.content_cache_dir, f"{content_id}.json")
         
         try:
             with open(content_path, "r", encoding="utf-8") as f:

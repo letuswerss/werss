@@ -155,14 +155,21 @@ async def get_api_keys(
         # 构建查询条件
         query = session.query(ApiKey)
         
-        # 非管理员只能查看自己的 API Key
-        # 需要先获取用户的 id
-        if current_user["role"] != "admin":
+        # 非管理员只能查看自己的 API Key；身份无法落到数据库用户时拒绝请求。
+        if current_user.get("role") != "admin":
             username = current_user.get("username")
-            if username:
-                user = session.query(DBUser).filter(DBUser.username == username).first()
-                if user:
-                    query = query.filter(ApiKey.user_id == str(user.id))
+            if not username:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail=error_response(code=40101, message="无法识别当前用户")
+                )
+            user = session.query(DBUser).filter(DBUser.username == username).first()
+            if not user:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail=error_response(code=40101, message="当前用户不存在")
+                )
+            query = query.filter(ApiKey.user_id == str(user.id))
         
         # 获取总数
         total = query.count()
@@ -190,6 +197,8 @@ async def get_api_keys(
             "page_size": page_size,
             "list": api_key_list
         })
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

@@ -1,100 +1,87 @@
 import hashlib
 import hmac
 import os
-from base64 import b64encode, b64decode
+from base64 import b64encode
+
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
 
 class FileCrypto:
+    """使用 AES-256-GCM 加密本地敏感文件。
+
+    新格式为 ``WERSSENC1\\0`` + 12 字节 nonce + ciphertext/tag。
+    旧版本只写了 HMAC + 明文，解密仍保留只读兼容，避免历史配置无法读取。
     """
-    简化版对称加解密类(使用HMAC和SHA256)
-    安全性低于AES，但不需要额外安装库
-    """
-    
+
+    MAGIC = b"WERSSENC1\x00"
+    NONCE_SIZE = 12
+
     def __init__(self, password: str):
-        """
-        初始化加密器
-        :param password: 加密密码，如果为空字符串则跳过加解密
-        """
-        self.key = hashlib.sha256(password.encode()).digest() if password !=None else None
-    
+        """初始化加密器；password 为 None 时跳过加解密。"""
+        if password is not None and not isinstance(password, str):
+            raise TypeError("password 必须是字符串或 None")
+        self.key = hashlib.sha256(password.encode("utf-8")).digest() if password is not None else None
+
     def encrypt(self, data: bytes) -> bytes:
-        """
-        加密数据
-        :param data: 要加密的原始数据
-        :return: 加密后的数据（如果密钥为空则直接返回原始数据）
-        """
+        """加密数据，输出二进制密文。"""
         if self.key is None:
             return data
-        h = hmac.new(self.key, data, hashlib.sha256)
-        return h.digest() + data
-    
+        if not isinstance(data, bytes):
+            raise TypeError("data 必须是 bytes")
+        nonce = os.urandom(self.NONCE_SIZE)
+        ciphertext = AESGCM(self.key).encrypt(nonce, data, self.MAGIC)
+        return self.MAGIC + nonce + ciphertext
+
     def decrypt(self, encrypted_data: bytes) -> bytes:
-        """
-        解密数据
-        :param encrypted_data: 加密数据
-        :return: 解密后的原始数据（如果密钥为空则直接返回原始数据）
-        """
+        """解密新格式密文；兼容读取旧版 HMAC + 明文格式。"""
         if self.key is None:
             return encrypted_data
-            
+        if not isinstance(encrypted_data, bytes):
+            raise TypeError("encrypted_data 必须是 bytes")
+
+        if encrypted_data.startswith(self.MAGIC):
+            nonce_start = len(self.MAGIC)
+            nonce_end = nonce_start + self.NONCE_SIZE
+            if len(encrypted_data) <= nonce_end:
+                raise ValueError("Invalid encrypted data")
+            nonce = encrypted_data[nonce_start:nonce_end]
+            ciphertext = encrypted_data[nonce_end:]
+            try:
+                return AESGCM(self.key).decrypt(nonce, ciphertext, self.MAGIC)
+            except Exception as exc:
+                raise ValueError("MAC verification failed") from exc
+
+        # 旧格式：32 字节 HMAC + 明文。仅用于读取历史文件。
         if len(encrypted_data) < 32:
             raise ValueError("Invalid encrypted data")
-        
         mac = encrypted_data[:32]
         data = encrypted_data[32:]
-        
-        h = hmac.new(self.key, data, hashlib.sha256)
-        if not hmac.compare_digest(mac, h.digest()):
+        expected = hmac.new(self.key, data, hashlib.sha256).digest()
+        if not hmac.compare_digest(mac, expected):
             raise ValueError("MAC verification failed")
-        
         return data
-    
+
     def encrypt_to_file(self, file_path: str, data: bytes):
-        """
-        加密数据并存储到文件
-        :param file_path: 文件路径
-        :param data: 要加密的原始数据（如果密钥为空则直接存储原始数据）
-        """
+        """加密数据并存储到文件。"""
         encrypted_data = self.encrypt(data)
-        with open(file_path, 'wb') as f:
-            f.write(encrypted_data)
-    
+        with open(file_path, "wb") as file:
+            file.write(encrypted_data)
+
     def decrypt_from_file(self, file_path: str) -> bytes:
-        """
-        从文件读取并解密数据
-        :param file_path: 文件路径
-        :return: 解密后的原始数据（如果密钥为空则直接返回文件内容）
-        """
-        with open(file_path, 'rb') as f:
-            data = f.read()
-        
-        return self.decrypt(data)
+        """从文件读取并解密数据。"""
+        with open(file_path, "rb") as file:
+            return self.decrypt(file.read())
 
 
-if __name__ == '__main__':
-    # 使用示例
-    password = "my_secret_password"  # 设置加密密码
-    crypto = FileCrypto(password)  # 初始化加密器
-    
-    # 加密解密字符串示例
+if __name__ == "__main__":
+    # 示例密码只用于本地演示，真实凭据必须从环境变量读取。
+    password = os.environ.get("FILE_CRYPTO_PASSWORD")
+    if not password:
+        raise SystemExit("请设置 FILE_CRYPTO_PASSWORD 后再运行示例")
+    crypto = FileCrypto(password)
     original_text = "这是一段需要加密的敏感数据"
+
+    encrypted_data = crypto.encrypt(original_text.encode("utf-8"))
     print(f"原始数据: {original_text}")
-    
-    # 加密
-    encrypted_data = crypto.encrypt(original_text.encode('utf-8'))
     print(f"加密后数据: {b64encode(encrypted_data).decode('utf-8')}")
-    
-    # 解密
-    decrypted_data = crypto.decrypt(encrypted_data).decode('utf-8')
-    print(f"解密后数据: {decrypted_data}")
-    
-    # 文件加密解密示例
-    file_path = "encrypted_data.bin"
-    print(f"\n文件加密示例 - 将数据加密保存到: {file_path}")
-    
-    # 加密数据到文件
-    crypto.encrypt_to_file(file_path, original_text.encode('utf-8'))
-    print("数据已加密保存到文件")
-    
-    # 从文件解密数据
-    decrypted_from_file = crypto.decrypt_from_file(file_path).decode('utf-8')
-    print(f"从文件解密的数据: {decrypted_from_file}")
+    print(f"解密后数据: {crypto.decrypt(encrypted_data).decode('utf-8')}")

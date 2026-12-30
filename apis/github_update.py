@@ -4,12 +4,13 @@
 GitHub 更新 API 接口
 """
 
-from fastapi import APIRouter, HTTPException, BackgroundTasks
+from fastapi import APIRouter, HTTPException, BackgroundTasks, Depends
 from pydantic import BaseModel
 from typing import Optional, List
 import logging
 import os
 from tools.github_updater import GitHubUpdater
+from core.auth import get_current_user
 
 logger = logging.getLogger(__name__)
 
@@ -20,13 +21,11 @@ class UpdateRequest(BaseModel):
     """更新请求模型"""
     branch: Optional[str] = None
     backup: bool = True
-    path: Optional[str] = None
 
 
 class RollbackRequest(BaseModel):
     """回滚请求模型"""
     commit_hash: str
-    path: Optional[str] = None
 
 
 class UpdateResponse(BaseModel):
@@ -60,16 +59,15 @@ class CommitInfo(BaseModel):
 
 
 @router.get("/status", response_model=StatusResponse, summary="检查 Git 仓库状态")
-async def check_git_status(path: Optional[str] = None):
+async def check_git_status(current_user: dict = Depends(get_current_user)):
     """
     检查当前 Git 仓库的状态
     
-    - **path**: 可选的仓库路径，默认为项目根目录
     
     返回仓库的详细状态信息，包括当前分支、是否有未提交更改、与远程的差异等
     """
     try:
-        updater = GitHubUpdater(path)
+        updater = GitHubUpdater()
         status = updater.check_git_status()
         return status
     except Exception as e:
@@ -80,14 +78,14 @@ async def check_git_status(path: Optional[str] = None):
 @router.post("/update", response_model=UpdateResponse, summary="从 GitHub 更新代码")
 async def update_from_github(
     request: UpdateRequest,
-    background_tasks: BackgroundTasks
+    background_tasks: BackgroundTasks,
+    current_user: dict = Depends(get_current_user)
 ):
     """
     从 GitHub 仓库更新代码
     
     - **branch**: 目标分支，默认为当前分支
     - **backup**: 是否在更新前创建备份，默认为 True
-    - **path**: 可选的仓库路径，默认为项目根目录
     
     更新过程包括：
     1. 检查仓库状态
@@ -96,7 +94,7 @@ async def update_from_github(
     4. 执行代码更新
     """
     try:
-        updater = GitHubUpdater(request.path)
+        updater = GitHubUpdater()
         
         # 检查状态
         status = updater.check_git_status()
@@ -130,13 +128,12 @@ async def update_from_github(
 @router.get("/commits", response_model=List[CommitInfo], summary="获取提交历史")
 async def get_commit_history(
     limit: int = 10,
-    path: Optional[str] = None
+    current_user: dict = Depends(get_current_user)
 ):
     """
     获取提交历史记录
     
     - **limit**: 返回的提交数量，默认为 10
-    - **path**: 可选的仓库路径，默认为项目根目录
     
     返回最近的提交记录，包括提交哈希、消息、作者和日期
     """
@@ -144,7 +141,7 @@ async def get_commit_history(
         if limit > 100:
             raise HTTPException(status_code=400, detail="提交数量不能超过 100")
         
-        updater = GitHubUpdater(path)
+        updater = GitHubUpdater()
         commits = updater.get_commit_history(limit)
         return commits
         
@@ -156,17 +153,19 @@ async def get_commit_history(
 
 
 @router.post("/rollback", summary="回滚到指定提交")
-async def rollback_to_commit(request: RollbackRequest):
+async def rollback_to_commit(
+    request: RollbackRequest,
+    current_user: dict = Depends(get_current_user)
+):
     """
     回滚代码到指定的提交
     
     - **commit_hash**: 目标提交的完整哈希值
-    - **path**: 可选的仓库路径，默认为项目根目录
     
     **警告**: 此操作会永久丢失当前提交之后的更改，请谨慎使用
     """
     try:
-        updater = GitHubUpdater(request.path)
+        updater = GitHubUpdater()
         
         # 验证提交哈希是否存在
         commits = updater.get_commit_history(100)
@@ -191,16 +190,15 @@ async def rollback_to_commit(request: RollbackRequest):
 
 
 @router.get("/branches", summary="获取所有分支")
-async def get_branches(path: Optional[str] = None):
+async def get_branches(current_user: dict = Depends(get_current_user)):
     """
     获取仓库的所有分支列表
     
-    - **path**: 可选的仓库路径，默认为项目根目录
     
     返回本地和远程分支的列表
     """
     try:
-        updater = GitHubUpdater(path)
+        updater = GitHubUpdater()
         
         # 获取本地分支
         success, local_branches, _ = updater._run_git_command(['branch', '--format=%(refname:short)'])

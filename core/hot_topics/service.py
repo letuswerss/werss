@@ -266,12 +266,13 @@ def run_discovery_sync(db: Session, window_days: int = 3, max_topics: int = 5) -
     """
     try:
         loop = asyncio.get_event_loop()
-        if loop.is_running():
-            import concurrent.futures
-            with concurrent.futures.ThreadPoolExecutor() as executor:
-                future = executor.submit(asyncio.run, run_discovery(db, window_days, max_topics))
-                return future.result()
-        else:
-            return asyncio.run(run_discovery(db, window_days, max_topics))
     except RuntimeError:
+        # 仅在没有事件循环时创建新循环；任务内部异常必须原样向上传播。
         return asyncio.run(run_discovery(db, window_days, max_topics))
+
+    if loop.is_running():
+        import concurrent.futures
+        with concurrent.futures.ThreadPoolExecutor() as executor:
+            future = executor.submit(asyncio.run, run_discovery(db, window_days, max_topics))
+            return future.result()
+    return asyncio.run(run_discovery(db, window_days, max_topics))

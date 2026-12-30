@@ -28,14 +28,14 @@ def setLoginInfo(info):
     with login_lock:
         WX_LOGIN_INFO=info
 
-def Success(data:dict,ext_data:dict={}):
+def Success(data:dict,ext_data:dict=None):
     if data != None:
             # print("\n登录结果:")
             setLoginInfo(data)
-            if ext_data is not {}:
-                print_success(f"名称：{ext_data['wx_app_name']}")
+            if ext_data:
+                print_success(f"名称：{ext_data.get('wx_app_name', '')}")
             if data['expiry'] !=None:
-                print_success(f"有效时间: {data['expiry']['expiry_time']} (剩余秒数: {data['expiry']['remaining_seconds']}) Token: {data['token']}")
+                print_success(f"有效时间: {data['expiry']['expiry_time']} (剩余秒数: {data['expiry']['remaining_seconds']})")
                 set_token(data,ext_data)
                 setStatus(True)
             else:

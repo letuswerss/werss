@@ -7,6 +7,8 @@ import json
 import csv
 import zipfile
 import os
+import tempfile
+import shutil
 from core.print import print_success,print_error
 from jobs.notice import sys_notice
 
@@ -211,9 +213,10 @@ def export_md_to_doc(mp_id:Optional[str]=None,doc_id:Optional[List]=None,page_si
         if isinstance(mp_id, str) and not mp_id.strip():
             mp_id = "all"
         # 如果 mp_id 是 "all"，允许导出所有公众号的文章
-        docx_path = f"./data/docs/{mp_id}/"
-        if not os.path.exists(docx_path):
-            os.makedirs(docx_path, exist_ok=True)
+        # 打包导出使用独立临时子目录，绝不删除目标目录中的既有文件。
+        output_dir = f"./data/docs/{mp_id}/"
+        os.makedirs(output_dir, exist_ok=True)
+        docx_path = tempfile.mkdtemp(prefix=".export-", dir=output_dir) if zip_file else output_dir
         csv_filename = f"{docx_path}articles.csv"
         
         # 初始化CSV文件和writer（仅在需要导出CSV时）
@@ -251,9 +254,9 @@ def export_md_to_doc(mp_id:Optional[str]=None,doc_id:Optional[List]=None,page_si
         # 打包所有导出的文件为zip并删除源文件
         # 即使导出了 0 篇，也创建 zip 文件，这样记录列表里才能看到
         if not zip_filename:
-            zip_filename = f"{docx_path}exported_articles_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip"
+            zip_filename = f"{output_dir}exported_articles_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip"
         else:
-            zip_filename = f"{docx_path}{zip_filename}"
+            zip_filename = f"{output_dir}{zip_filename}"
             if not zip_filename.endswith('.zip'):
                 zip_filename += '.zip'
         if zip_file==False:
@@ -287,7 +290,7 @@ def export_md_to_doc(mp_id:Optional[str]=None,doc_id:Optional[List]=None,page_si
             print_success(f"源文件已删除")
             
             # 发送系统通知，包含下载链接
-            download_link = domain + docx_path + zip_filename.split('/')[-1]
+            download_link = domain + output_dir + zip_filename.split('/')[-1]
             print_success(f"转换完成{download_link}")
             if record_count > 0:
                 sys_notice(f"文章导出完成！共处理 {record_count} 篇文章。下载链接: [点击下载]({download_link})")
@@ -305,6 +308,8 @@ def export_md_to_doc(mp_id:Optional[str]=None,doc_id:Optional[List]=None,page_si
         print_error(f"错误详情:\n{traceback.format_exc()}")
         raise
     finally:
+        if zip_file and 'docx_path' in locals() and docx_path != output_dir:
+            shutil.rmtree(docx_path, ignore_errors=True)
         # 确保关闭资源
         if csv_file:
             try:

@@ -1,5 +1,5 @@
 import unittest
-from template_parser import TemplateParser
+from core.lax.template_parser import TemplateParser
 
 class TestTemplateParser(unittest.TestCase):
     """Test cases for TemplateParser class."""

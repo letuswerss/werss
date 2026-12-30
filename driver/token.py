@@ -23,7 +23,7 @@ def set_token(data:any,ext_data:any=None):
     wx_cfg.set("cookie", data.get("cookies_str", ""))
     wx_cfg.set("fingerprint", data.get("fingerprint", ""))
     wx_cfg.set("expiry", data.get("expiry", {}))
-    print_success(f"Token:{data.get('token')} \n到期时间:{data.get('expiry')['expiry_time']}\n")
+    print_success(f"到期时间:{data.get('expiry', {}).get('expiry_time', '未知')}\n")
     if ext_data is not None:
         wx_cfg.set("ext_data", ext_data)
     wx_cfg.save_config()

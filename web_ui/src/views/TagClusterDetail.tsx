@@ -287,6 +287,7 @@ const TagClusterDetail: React.FC = () => {
                     data={vizData || {nodes: [], edges: [], metadata: {method: vizConfig.method, node_count: 0, edge_count: 0}}}
                     height={500}
                     interactive={true}
+                    onRefresh={loadVisualization}
                     onNodeClick={(node) => {
                       toast({
                         title: t('tagClusters.detail.visualization.nodeClick'),

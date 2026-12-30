@@ -74,30 +74,12 @@ const ApiKeyManagement: React.FC = () => {
   const [newApiKey, setNewApiKey] = useState<string | null>(null)
   const [newApiKeyId, setNewApiKeyId] = useState<string | null>(null) // 存储新创建的 API Key ID
   
-  // 从 localStorage 加载已保存的 API Key
-  const loadApiKeyMapFromStorage = (): Record<string, string> => {
-    try {
-      const stored = localStorage.getItem('apiKeyMap')
-      return stored ? JSON.parse(stored) : {}
-    } catch {
-      return {}
-    }
-  }
-  
-  const [apiKeyMap, setApiKeyMap] = useState<Record<string, string>>(loadApiKeyMapFromStorage())
+  // 完整 API Key 只保留在当前组件内存中，绝不写入 localStorage。
+  const [apiKeyMap, setApiKeyMap] = useState<Record<string, string>>({})
   const [showApiKey, setShowApiKey] = useState<Record<string, boolean>>({})
-  
-  // 保存 API Key 到 localStorage
-  const saveApiKeyToStorage = (id: string, key: string) => {
-    setApiKeyMap(prev => {
-      const updated = { ...prev, [id]: key }
-      try {
-        localStorage.setItem('apiKeyMap', JSON.stringify(updated))
-      } catch (error) {
-        console.error('保存 API Key 到 localStorage 失败:', error)
-      }
-      return updated
-    })
+
+  const rememberApiKey = (id: string, key: string) => {
+    setApiKeyMap(prev => ({ ...prev, [id]: key }))
   }
   const [logs, setLogs] = useState<ApiKeyLog[]>([])
   const [logsLoading, setLogsLoading] = useState(false)
@@ -220,6 +202,7 @@ const ApiKeyManagement: React.FC = () => {
         ...values,
         permissions: values.permissions || null
       }
+      let createdKeyId: string | null = null
       
       if (isEditing && selectedApiKey) {
         await updateApiKey(selectedApiKey.id, submitData)
@@ -229,9 +212,10 @@ const ApiKeyManagement: React.FC = () => {
         const newKey = (res as any)?.data?.key || (res as any)?.key
         const newKeyId = (res as any)?.data?.id || (res as any)?.id
         if (newKey && newKeyId) {
+          createdKeyId = newKeyId
           setNewApiKey(newKey)
           setNewApiKeyId(newKeyId)
-          saveApiKeyToStorage(newKeyId, newKey)
+          rememberApiKey(newKeyId, newKey)
           Message.success(t('apiKeys.messages.createSuccess'))
         } else {
           Message.success(t('apiKeys.messages.createSuccessSimple'))
@@ -240,12 +224,12 @@ const ApiKeyManagement: React.FC = () => {
       setVisible(false)
       await loadApiKeys()
       
-      if (!isEditing && newApiKeyId) {
+      if (!isEditing && createdKeyId) {
         setTimeout(() => {
-          const newKey = apiKeys.find(k => k.id === newApiKeyId)
+          const newKey = apiKeys.find(k => k.id === createdKeyId)
           if (newKey) {
-            setSelectedApiKey({ ...newKey, key: apiKeyMap[newApiKeyId] })
-            setShowApiKey(prev => ({ ...prev, [newApiKeyId]: true }))
+            setSelectedApiKey({ ...newKey, key: apiKeyMap[createdKeyId] })
+            setShowApiKey(prev => ({ ...prev, [createdKeyId]: true }))
           }
         }, 100)
       }
@@ -268,6 +252,15 @@ const ApiKeyManagement: React.FC = () => {
   const handleDelete = async (id: string) => {
     try {
       await deleteApiKey(id)
+      setApiKeyMap(prev => {
+        const updated = { ...prev }
+        delete updated[id]
+        return updated
+      })
+      if (newApiKeyId === id) {
+        setNewApiKey(null)
+        setNewApiKeyId(null)
+      }
       Message.success(t('apiKeys.messages.deleteSuccess'))
       if (selectedApiKey?.id === id) {
         setSelectedApiKey(null)
@@ -286,7 +279,7 @@ const ApiKeyManagement: React.FC = () => {
       if (newKey) {
         setNewApiKey(newKey)
         setNewApiKeyId(id)
-        saveApiKeyToStorage(id, newKey)
+        rememberApiKey(id, newKey)
         Message.success(t('apiKeys.messages.regenerateSuccess'))
       } else {
         Message.success(t('apiKeys.messages.regenerateSuccessSimple'))

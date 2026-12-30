@@ -24,6 +24,7 @@ export const EmbeddingScatterPlot: React.FC<ScatterPlotProps> = ({
   showTooltip = true,
   onNodeClick,
   onNodeHover,
+  onRefresh,
   className = ''
 }) => {
   const {theme} = useTheme()
@@ -174,25 +175,28 @@ export const EmbeddingScatterPlot: React.FC<ScatterPlotProps> = ({
     }
   }
 
-  // 刷新图表
-  const handleRefresh = () => {
+  // 刷新图表：调用父组件重新加载数据，不再只模拟延迟。
+  const handleRefresh = async () => {
+    if (!onRefresh) return
     setLoading(true)
     setError(null)
-    // 模拟刷新延迟
-    setTimeout(() => {
+    try {
+      await onRefresh()
+    } catch (error) {
+      setError(error instanceof Error ? error.message : '刷新失败')
+    } finally {
       setLoading(false)
-    }, 500)
+    }
   }
 
-  // 下载图表
+  // 下载图表：从 VChart Stage 导出真实 PNG。
   const handleDownload = () => {
-    if (chartRef.current) {
-      // 这里可以实现图表下载功能
-      const link = document.createElement('a')
-      link.download = `scatter-plot-${Date.now()}.png`
-      link.href = '' // 需要实际的图表截图实现
-      link.click()
-    }
+    const canvas = chartRef.current?.getStage?.().toCanvas?.()
+    if (!canvas) return
+    const link = document.createElement('a')
+    link.download = `scatter-plot-${Date.now()}.png`
+    link.href = canvas.toDataURL('image/png')
+    link.click()
   }
 
   if (!spec) {

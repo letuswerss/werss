@@ -35,6 +35,7 @@ def _already_migrated(session) -> bool:
 
 
 def _set_migrated(session):
+    """写入迁移标记；由调用方与业务数据在同一事务中提交。"""
     try:
         flag = session.query(ConfigManagement).filter(
             ConfigManagement.config_key == MIGRATION_FLAG_KEY
@@ -48,10 +49,10 @@ def _set_migrated(session):
                 description="MessageTask 拆分为 FetchTask + NotifyTask 的迁移标记",
             )
             session.add(flag)
-        session.commit()
     except Exception as e:
-        logger.warning(f"写入迁移标记失败: {e}")
         session.rollback()
+        logger.error(f"写入迁移标记失败: {e}")
+        raise
 
 
 def migrate_message_tasks_if_needed() -> int:
@@ -64,53 +65,49 @@ def migrate_message_tasks_if_needed() -> int:
         old_tasks = session.query(MessageTask).all()
         if not old_tasks:
             _set_migrated(session)
+            session.commit()
             print_info("【消息任务拆分】无旧任务，标记为已迁移")
             return 0
 
         now = datetime.now()
         migrated = 0
         for old in old_tasks:
-            try:
-                fetch = FetchTask(
-                    id=str(uuid.uuid4()),
-                    name=f"{old.name or '抓取任务'}（自动迁移）",
-                    mps_id=old.mps_id or "[]",
-                    cron_exp=old.cron_exp or "0 * * * *",
-                    max_page=None,
-                    status=1 if old.status == 1 else 0,
-                    created_at=old.created_at or now,
-                    updated_at=now,
-                )
-                notify = NotifyTask(
-                    id=str(uuid.uuid4()),
-                    name=f"{old.name or '推送任务'}（自动迁移）",
-                    message_type=old.message_type if old.message_type is not None else 0,
-                    message_template=old.message_template or "",
-                    web_hook_url=old.web_hook_url or "",
-                    mps_id=old.mps_id or "[]",
-                    cron_exp=old.cron_exp or "0 9 * * *",
-                    status=1 if old.status == 1 else 0,
-                    created_at=old.created_at or now,
-                    updated_at=now,
-                )
-                session.add(fetch)
-                session.add(notify)
-                old.status = 0
-                old.updated_at = now
-                migrated += 1
-            except Exception as e:
-                print_warning(f"迁移旧任务[{getattr(old, 'id', '?')}]失败: {e}")
+            fetch = FetchTask(
+                id=str(uuid.uuid4()),
+                name=f"{old.name or '抓取任务'}（自动迁移）",
+                mps_id=old.mps_id or "[]",
+                cron_exp=old.cron_exp or "0 * * * *",
+                max_page=None,
+                status=1 if old.status == 1 else 0,
+                created_at=old.created_at or now,
+                updated_at=now,
+            )
+            notify = NotifyTask(
+                id=str(uuid.uuid4()),
+                name=f"{old.name or '推送任务'}（自动迁移）",
+                message_type=old.message_type if old.message_type is not None else 0,
+                message_template=old.message_template or "",
+                web_hook_url=old.web_hook_url or "",
+                mps_id=old.mps_id or "[]",
+                cron_exp=old.cron_exp or "0 9 * * *",
+                status=1 if old.status == 1 else 0,
+                created_at=old.created_at or now,
+                updated_at=now,
+            )
+            session.add(fetch)
+            session.add(notify)
+            old.status = 0
+            old.updated_at = now
+            migrated += 1
 
-        session.commit()
         _set_migrated(session)
+        session.commit()
         print_success(f"【消息任务拆分】完成，迁移 {migrated} 条旧任务，已置为停用")
         return migrated
     except Exception as e:
         session.rollback()
         logger.error(f"消息任务拆分迁移失败: {e}")
-        import traceback
-        traceback.print_exc()
-        return 0
+        raise
     finally:
         try:
             session.close()

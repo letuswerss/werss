@@ -17,11 +17,31 @@ from core.config import cfg
 from core.res import save_avatar_locally
 import io
 import os
+import threading
 from jobs.article import UpdateArticle
 from driver.wxarticle import WXArticleFetcher
 from sqlalchemy import func, case
 from core.models.article import Article, ArticleBase, DATA_STATUS
 router = APIRouter(prefix=f"/mps", tags=["公众号管理"])
+
+_update_gate_lock = threading.Lock()
+_active_updates = set()
+
+
+def try_start_update(mp_id: str) -> bool:
+    """同一公众号只允许一个更新任务运行。"""
+    with _update_gate_lock:
+        if mp_id in _active_updates:
+            return False
+        _active_updates.add(mp_id)
+        return True
+
+
+def finish_update(mp_id: str) -> None:
+    """释放公众号更新闸门。"""
+    with _update_gate_lock:
+        _active_updates.discard(mp_id)
+
 # import core.db as db
 # UPDB=db.Db("数据抓取")
 # def UpdateArticle(art:dict):
@@ -138,6 +158,8 @@ async def update_mps(
     current_user: dict = Depends(get_current_user)
 ):
     session = DB.get_session()
+    gate_acquired = False
+    thread_started = False
     try:
         from core.models.feed import Feed
         mp = session.query(Feed).filter(Feed.id == mp_id).first()
@@ -157,6 +179,12 @@ async def update_mps(
                     message="请不要频繁更新操作",
                     data={"time_span":time_span}
                 )
+        if not try_start_update(mp_id):
+            return success_response({
+                "status": "processing",
+                "message": "该公众号已有更新任务正在进行中"
+            })
+        gate_acquired = True
         result=[]    
         error_info = {"error": None, "message": None}  # 用于存储线程中的错误信息
         import threading
@@ -180,10 +208,13 @@ async def update_mps(
                 import traceback
                 print(f"更新公众号文章线程异常: {error_msg}")
                 print(traceback.format_exc())
-        
+            finally:
+                finish_update(mp_id)
+
         thread = threading.Thread(target=UpArt, args=(mp,), name=f"UpArt-{mp_id}")
         thread.daemon = True  # 设置为守护线程
         thread.start()
+        thread_started = True
         thread.join(timeout=30)  # 等待最多30秒
         
         # 检查是否有错误
@@ -231,6 +262,9 @@ async def update_mps(
                 message=f"更新公众号文章{str(e)}"
             )
         )
+    finally:
+        if gate_acquired and not thread_started:
+            finish_update(mp_id)
 
 @router.get("/{mp_id}", summary="获取公众号详情")
 async def get_mp(

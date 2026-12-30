@@ -12,6 +12,7 @@ from core.res import save_avatar_locally
 import csv
 import io
 import os
+import tempfile
 import uuid
 router = APIRouter(prefix=f"/export", tags=["导入/导出"])
 
@@ -43,12 +44,19 @@ async def export_mps(
             mp.faker_id
         ] for mp in mps]
 
-        # 创建临时CSV文件
-        temp_file = "temp_mp_export.csv"
-        with open(temp_file, "w", encoding='utf-8-sig', newline='') as f:
-            writer = csv.writer(f)
-            writer.writerow(headers)
-            writer.writerows(data)
+        # 每个请求独立临时文件，避免并发导出相互覆盖。
+        fd, temp_file = tempfile.mkstemp(prefix="werss-mp-export-", suffix=".csv")
+        try:
+            with os.fdopen(fd, "w", encoding='utf-8-sig', newline='') as f:
+                writer = csv.writer(f)
+                writer.writerow(headers)
+                writer.writerows(data)
+        except Exception:
+            try:
+                os.remove(temp_file)
+            except OSError:
+                pass
+            raise
 
         # 返回文件下载
         return FileResponse(

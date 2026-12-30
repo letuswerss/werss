@@ -29,6 +29,7 @@ import {
 } from '@/api/article'
 import { getSubscriptions, SubscriptionListResult } from '@/api/subscription'
 import { formatDateTime } from '@/utils/date'
+import { sanitizeArticleHtml } from '@/utils/sanitize'
 import dayjs from 'dayjs'
 import ExportModal from '@/components/ExportModal'
 import { Trash2, Download, Wifi, ChevronDown, Loader2, Edit, Tags, Search, RotateCcw, Sparkles, Undo2, EyeOff, Info, CheckCircle2, Ban } from 'lucide-react'
@@ -635,7 +636,7 @@ const ArticleListPage: React.FC = () => {
 
   const openRssFeed = (format: string) => {
     const baseUrl = window.location.origin
-    const feedUrl = mpId ? `${baseUrl}/feed/mp/${mpId}.${format}` : `${baseUrl}/feed/all.${format}`
+    const feedUrl = mpId ? `${baseUrl}/feed/${mpId}.${format}` : `${baseUrl}/feed/all.${format}`
     window.open(feedUrl, '_blank')
   }
 
@@ -1365,7 +1366,7 @@ const ArticleListPage: React.FC = () => {
                       <div
                         className="max-w-none break-words rounded-md border border-zinc-200 bg-white px-3 py-4 text-left text-neutral-900 shadow-sm [&_img]:max-w-full [&_img]:h-auto"
                         // 与 App 亮/暗无关：微信正文多为浅色内联样式，统一用纸感白底，避免暗色主题下整段「消失」
-                        dangerouslySetInnerHTML={{ __html: html }}
+                        dangerouslySetInnerHTML={{ __html: sanitizeArticleHtml(html) }}
                       />
                     )
                   }
@@ -1378,7 +1379,7 @@ const ArticleListPage: React.FC = () => {
                         <div
                           className="max-w-none break-words rounded-md border bg-muted/40 p-3 text-foreground"
                           style={{ color: 'var(--foreground)' }}
-                          dangerouslySetInnerHTML={{ __html: String(desc) }}
+                          dangerouslySetInnerHTML={{ __html: sanitizeArticleHtml(desc) }}
                         />
                       </div>
                     )

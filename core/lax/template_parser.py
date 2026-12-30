@@ -1,4 +1,7 @@
+import ast
+import operator
 import re
+from collections.abc import Mapping
 from typing import Any, Dict, List, Union
 # """
 # 模板引擎使用示例
@@ -78,82 +81,14 @@ class TemplateParser:
                 i += 1
                 continue
                 
-            # Handle variables {{ var }} and nested {{ var.attr }} and eval expressions
+            # 所有变量与表达式统一走 AST 白名单求值，禁止 eval/exec。
             if part.startswith('{{') and part.endswith('}}'):
-                # print(f"\nProcessing variable part: {part}")
                 var_expr = part[2:-2].strip()
-                # print(f"Extracted expression: {var_expr}")
-                
-                # Check if this is an eval expression (starts with =)
-                if var_expr.startswith('='):
-                    try:
-                        # Evaluate the expression (after =)
-                        expr = var_expr[1:]
-                        if not self._is_safe_expression(expr):
-                            raise ValueError("Potentially dangerous expression detected")
-                            
-                        # Create safe evaluation environment
-                        safe_globals = self._get_safe_globals()
-                        eval_globals = {**safe_globals, **self.custom_functions}
-                        
-                        # Add helper function for safe dict access in eval expressions
-                        # This allows accessing dict attributes using dot notation
-                        def safe_get(obj, key, default=None):
-                            if isinstance(obj, dict):
-                                return obj.get(key, default)
-                            return getattr(obj, key, default)
-                        eval_globals['safe_get'] = safe_get
-                        
-                        # Create a wrapper that allows dict.attr syntax to work
-                        # by converting dict.attr to dict.get('attr') or dict['attr']
-                        class DictWrapper:
-                            def __init__(self, obj):
-                                self._obj = obj
-                            def __getattr__(self, name):
-                                if isinstance(self._obj, dict):
-                                    return self._obj.get(name, None)
-                                return getattr(self._obj, name, None)
-                        
-                        # Wrap all dict objects in context with DictWrapper
-                        # Also wrap nested dicts in lists
-                        def wrap_value(v):
-                            if isinstance(v, dict):
-                                return DictWrapper(v)
-                            elif isinstance(v, list):
-                                return [wrap_value(item) if isinstance(item, dict) else item for item in v]
-                            return v
-                        
-                        wrapped_context = {}
-                        for k, v in context.items():
-                            wrapped_context[k] = wrap_value(v)
-                        
-                        result = eval(expr, eval_globals, wrapped_context)
-                        output.append(str(result))
-                    except Exception as e:
-                        output.append(f'[Error: {str(e)}]')
-                elif '.' in var_expr:
-                    # print(f"DEBUG - Processing nested variable: {var_expr}")  # Debug
-                    # Handle nested attribute access
-                    parts = var_expr.split('.')
-                    current = context.get(parts[0], {})
-                    # Handle DictWrapper objects
-                    if hasattr(current, '_obj'):
-                        current = current._obj
-                    for part_name in parts[1:]:
-                        if isinstance(current, dict):
-                            current = current.get(part_name, '')
-                        elif hasattr(current, '_obj'):
-                            # Handle DictWrapper
-                            current = current._obj.get(part_name, '') if isinstance(current._obj, dict) else getattr(current, part_name, '')
-                        else:
-                            current = getattr(current, part_name, '')
-                        if current is None:
-                            current = ''
-                            break
-                    output.append(str(current))
-                else:
-                    # Simple variable access
-                    output.append(str(context.get(var_expr, '')))
+                try:
+                    result = self._evaluate_expression(var_expr, context)
+                    output.append('' if result is None else str(result))
+                except Exception as e:
+                    output.append(f'[Error: {str(e)}]')
                 i += 1
                 
             # Handle control blocks {% ... %}
@@ -312,164 +247,190 @@ class TemplateParser:
         result = ''.join(output)
         return self._clean_output(result)
     
+    _SAFE_BUILTINS = {
+        'None': None, 'True': True, 'False': False,
+        'bool': bool, 'int': int, 'float': float, 'str': str,
+        'list': list, 'dict': dict, 'tuple': tuple, 'len': len,
+        'sum': sum, 'min': min, 'max': max, 'abs': abs, 'round': round,
+        'isinstance': isinstance,
+    }
+    _SAFE_METHODS = {
+        'join', 'lower', 'upper', 'strip', 'lstrip', 'rstrip', 'replace',
+        'startswith', 'endswith', 'split', 'rsplit', 'get', 'keys',
+        'values', 'items', 'count', 'index', 'find', 'rfind',
+    }
+    _BIN_OPS = {
+        ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
+        ast.Div: operator.truediv, ast.FloorDiv: operator.floordiv,
+        ast.Mod: operator.mod,
+    }
+    _CMP_OPS = {
+        ast.Eq: operator.eq, ast.NotEq: operator.ne, ast.Lt: operator.lt,
+        ast.LtE: operator.le, ast.Gt: operator.gt, ast.GtE: operator.ge,
+        ast.In: lambda a, b: a in b, ast.NotIn: lambda a, b: a not in b,
+        ast.Is: operator.is_, ast.IsNot: operator.is_not,
+    }
+
     def _get_safe_globals(self) -> Dict[str, Any]:
-        """Return a dictionary of safe builtins for eval/exec."""
-        safe_builtins = {
-            'None': None,
-            'True': True,
-            'False': False,
-            'bool': bool,
-            'int': int,
-            'float': float,
-            'str': str,
-            'list': list,
-            'dict': dict,
-            'tuple': tuple,
-            'len': len,
-            'sum': sum,
-            'min': min,
-            'max': max,
-            'abs': abs,
-            'round': round
-        }
-        return safe_builtins
+        """返回模板表达式可用的内置函数白名单。"""
+        return dict(self._SAFE_BUILTINS)
+
+    def _evaluate_expression(self, expr: str, context: Dict[str, Any]):
+        """用 AST 白名单求值，绝不调用 Python eval/exec。"""
+        if not isinstance(expr, str):
+            raise TypeError("表达式必须是字符串")
+        expr = expr.strip()
+        if expr.startswith('='):
+            expr = expr[1:].strip()
+        if not expr:
+            return ''
+        if len(expr) > 4096:
+            raise ValueError("表达式过长")
+        tree = ast.parse(expr, mode='eval')
+        if sum(1 for _ in ast.walk(tree)) > 256:
+            raise ValueError("表达式过于复杂")
+        return self._eval_node(tree.body, context)
+
+    def _eval_node(self, node, context: Dict[str, Any]):
+        if isinstance(node, ast.Constant):
+            return node.value
+        if isinstance(node, ast.Name):
+            if node.id in context:
+                return context[node.id]
+            if node.id in self._SAFE_BUILTINS:
+                return self._SAFE_BUILTINS[node.id]
+            if node.id in self.custom_functions:
+                return self.custom_functions[node.id]
+            raise ValueError(f"未知变量: {node.id}")
+        if isinstance(node, ast.Attribute):
+            if node.attr.startswith('_'):
+                raise ValueError("禁止访问私有属性")
+            value = self._eval_node(node.value, context)
+            if hasattr(value, '_obj'):
+                value = value._obj
+            if isinstance(value, Mapping):
+                return value.get(node.attr)
+            return getattr(value, node.attr, None)
+        if isinstance(node, ast.Subscript):
+            value = self._eval_node(node.value, context)
+            key = self._eval_node(node.slice, context)
+            return value[key]
+        if isinstance(node, ast.Slice):
+            return slice(
+                self._eval_node(node.lower, context) if node.lower else None,
+                self._eval_node(node.upper, context) if node.upper else None,
+                self._eval_node(node.step, context) if node.step else None,
+            )
+        if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+            values = [self._eval_node(item, context) for item in node.elts]
+            if isinstance(node, ast.List):
+                return values
+            if isinstance(node, ast.Tuple):
+                return tuple(values)
+            return set(values)
+        if isinstance(node, ast.Dict):
+            return {
+                self._eval_node(key, context): self._eval_node(value, context)
+                for key, value in zip(node.keys, node.values)
+            }
+        if isinstance(node, ast.BoolOp):
+            if isinstance(node.op, ast.And):
+                result = True
+                for value in node.values:
+                    result = self._eval_node(value, context)
+                    if not result:
+                        return result
+                return result
+            if isinstance(node.op, ast.Or):
+                result = False
+                for value in node.values:
+                    result = self._eval_node(value, context)
+                    if result:
+                        return result
+                return result
+            raise ValueError("不支持的布尔运算")
+        if isinstance(node, ast.UnaryOp):
+            value = self._eval_node(node.operand, context)
+            if isinstance(node.op, ast.Not):
+                return not value
+            if isinstance(node.op, ast.USub):
+                return -value
+            if isinstance(node.op, ast.UAdd):
+                return +value
+            raise ValueError("不支持的一元运算")
+        if isinstance(node, ast.BinOp):
+            op = self._BIN_OPS.get(type(node.op))
+            if op is None:
+                raise ValueError("不支持的二元运算")
+            return op(self._eval_node(node.left, context), self._eval_node(node.right, context))
+        if isinstance(node, ast.Compare):
+            left = self._eval_node(node.left, context)
+            for op_node, comparator in zip(node.ops, node.comparators):
+                op = self._CMP_OPS.get(type(op_node))
+                if op is None:
+                    raise ValueError("不支持的比较运算")
+                right = self._eval_node(comparator, context)
+                if not op(left, right):
+                    return False
+                left = right
+            return True
+        if isinstance(node, ast.IfExp):
+            branch = node.body if self._eval_node(node.test, context) else node.orelse
+            return self._eval_node(branch, context)
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name):
+                name = node.func.id
+                if name in self.custom_functions:
+                    func = self.custom_functions[name]
+                elif name in self._SAFE_BUILTINS and callable(self._SAFE_BUILTINS[name]):
+                    func = self._SAFE_BUILTINS[name]
+                else:
+                    raise ValueError(f"不允许调用: {name}")
+            elif isinstance(node.func, ast.Attribute):
+                if node.func.attr not in self._SAFE_METHODS:
+                    raise ValueError(f"不允许调用方法: {node.func.attr}")
+                owner = self._eval_node(node.func.value, context)
+                if hasattr(owner, '_obj'):
+                    owner = owner._obj
+                if not isinstance(owner, (str, dict, list, tuple)):
+                    raise ValueError("该方法仅允许用于内置数据类型")
+                func = getattr(owner, node.func.attr)
+            else:
+                raise ValueError("不支持的函数调用")
+            args = [self._eval_node(arg, context) for arg in node.args]
+            kwargs = {}
+            for keyword in node.keywords:
+                if keyword.arg is None:
+                    raise ValueError("不支持展开关键字参数")
+                kwargs[keyword.arg] = self._eval_node(keyword.value, context)
+            return func(*args, **kwargs)
+        raise ValueError(f"不支持的表达式节点: {type(node).__name__}")
 
     def _is_safe_expression(self, expr: str) -> bool:
-        """Check if an expression contains potentially dangerous operations."""
-        forbidden = [
-            'import', 'open', 'exec', 'eval', 'system', 'subprocess',
-            '__import__', 'getattr', 'setattr', 'delattr', 'compile',
-            'globals', 'locals', 'vars', 'dir', 'help', 'reload',
-            'input', 'file', 'execfile', 'reload', 'exit', 'quit'
-        ]
-        expr_lower = expr.lower()
-        return not any(keyword in expr_lower for keyword in forbidden)
+        """保留给调用方做快速预检；最终放行由 AST 白名单决定。"""
+        try:
+            self._evaluate_expression(expr, {})
+            return True
+        except Exception:
+            return False
 
     def _evaluate_condition(self, condition: str, context: Dict[str, Any]) -> tuple:
-        """
-        Evaluate a condition expression or code block in the given context.
-        Returns (result, updated_context) where updated_context contains any new variables
-        created during evaluation.
-        """
+        """安全求值条件，返回 (布尔结果, 原上下文)。"""
         try:
-            if not self._is_safe_expression(condition):
-                raise ValueError(f"Potentially dangerous expression: {condition}")
-                
-            # Special handling for loop variables
-            if 'loop.' in condition:
-                # Handle not conditions
-                has_not = 'not ' in condition
-                loop_var = condition.split('loop.')[-1].strip()
-                if has_not:
-                    loop_var = loop_var.replace('not ', '').strip()
-                
+            condition = condition.strip()
+            defined = re.fullmatch(r'([A-Za-z_]\w*)\s+is\s+(not\s+)?defined', condition)
+            if defined:
+                present = defined.group(1) in context
+                return (not present if defined.group(2) else present), context
+            match = re.fullmatch(r'(not\s+)?loop\.(last|first|index|index0)', condition)
+            if match:
                 loop_info = context.get('loop', {})
-                result = False
-                
-                if loop_var == 'last':
-                    result = loop_info.get('last', False)
-                elif loop_var == 'first':
-                    result = loop_info.get('first', False)
-                elif loop_var == 'index':
-                    result = bool(loop_info.get('index', 0))
-                elif loop_var == 'index0':
-                    result = bool(loop_info.get('index0', 0))
-                
-                # Invert result if 'not' was present
-                return (not result if has_not else result), context
-                    
-            # Create safe evaluation environment
-            safe_globals = self._get_safe_globals()
-            eval_globals = {**safe_globals, **self.custom_functions}
-            
-            # Make a copy of context to avoid modifying the original
-            local_vars = context.copy()
-            
-            # Handle multi-line code blocks
-            if '\n' in condition.strip():
-                # Compile and execute the code block in restricted environment
-                code = compile(condition, '<string>', 'exec')
-                exec(code, eval_globals, local_vars)
-                # The last expression's value should be in __result__
-                result = bool(local_vars.get('__result__', False))
-                # Return result and updated context (excluding special vars)
-                updated_context = {k: v for k, v in local_vars.items() 
-                                 if not k.startswith('__') and k not in self.custom_functions}
-                
-                # Debug output
-                print(f"DEBUG - Condition evaluation result: {result}")
-                print(f"DEBUG - Local vars after execution: {local_vars.keys()}")
-                print(f"DEBUG - Updated context to return: {updated_context.keys()}")
-                
-                # Ensure all calculated variables are included
-                for k, v in local_vars.items():
-                    if (not k.startswith('__') and 
-                        k not in self.custom_functions and 
-                        k not in updated_context):
-                        updated_context[k] = v
-                
-                return result, updated_context
-            
-            # Handle function calls with = prefix
-            if condition.startswith('='):
-                # For eval expressions, we need to handle dictionary access specially
-                # Replace dict.attr with dict.get('attr') for safer access
-                expr = condition[1:]
-                # Create a helper function for safe dict access
-                def safe_get(obj, key, default=None):
-                    if isinstance(obj, dict):
-                        return obj.get(key, default)
-                    return getattr(obj, key, default)
-                
-                # Add safe_get to eval globals
-                eval_globals['safe_get'] = safe_get
-                result = bool(eval(expr, eval_globals, local_vars))
-                return result, local_vars
-            
-            # Handle nested attribute access (e.g. user.is_admin or article.tag_names)
-            if '.' in condition:
-                parts = condition.split('.')
-                # Get the first part from local_vars or context
-                var_name = parts[0]
-                if var_name in local_vars:
-                    current = local_vars[var_name]
-                else:
-                    # Try to get from context (for loop variables)
-                    current = context.get(var_name, {})
-                
-                # Handle DictWrapper objects
-                if hasattr(current, '_obj'):
-                    current = current._obj
-                
-                for part in parts[1:]:
-                    if isinstance(current, dict):
-                        current = current.get(part, None)
-                    elif hasattr(current, '_obj'):
-                        # Handle DictWrapper
-                        current = current._obj.get(part, None) if isinstance(current._obj, dict) else getattr(current, part, None)
-                    else:
-                        current = getattr(current, part, None)
-                    if current is None:
-                        return False, local_vars
-                # Handle empty collections
-                if isinstance(current, (list, dict, set)) and not current:
-                    return False, local_vars
-                return bool(current), local_vars
-            
-            # Handle direct variable reference
-            if condition in local_vars:
-                value = local_vars[condition]
-                if isinstance(value, (list, dict, set)):
-                    return len(value) > 0, local_vars
-                return bool(value), local_vars
-                
-            # Evaluate other expressions
-            result = bool(eval(condition, eval_globals, local_vars))
-            return result, local_vars
-            
+                result = bool(loop_info.get(match.group(2), False))
+                return (not result if match.group(1) else result), context
+            return bool(self._evaluate_expression(condition, context)), context
         except Exception:
             return False, context
-            
+
     def _skip_control_block(self, start_idx: int, start_tag: str, end_tag: str) -> int:
         """Skip a control block until matching end tag is found."""
         if start_idx >= len(self.compiled):
@@ -527,34 +488,16 @@ class TemplateParser:
         return parts[0].strip(), parts[1].strip()
         
     def _get_iterable(self, iterable: str, context: Dict[str, Any]) -> List[Any]:
-        """Get an iterable from context or evaluate expression."""
+        """安全获取循环可迭代对象。"""
         if iterable in context:
-            return context[iterable]
-        try:
-            if not self._is_safe_expression(iterable):
-                raise ValueError("Potentially dangerous expression detected")
-            
-            # Handle nested attribute access (e.g. item.articles)
-            if '.' in iterable:
-                parts = iterable.split('.')
-                current = context.get(parts[0], {})
-                for part_name in parts[1:]:
-                    if isinstance(current, dict):
-                        current = current.get(part_name, None)
-                    else:
-                        current = getattr(current, part_name, None)
-                    if current is None:
-                        return []
-                return current if isinstance(current, (list, tuple)) else []
-            
-            safe_globals = self._get_safe_globals()
-            return eval(iterable, safe_globals, context)
-        except Exception as e:
-            # Debug: print error for nested access
-            if '.' in iterable:
-                print(f"DEBUG - Failed to get iterable '{iterable}': {e}")
-            return []
-            
+            value = context[iterable]
+        else:
+            try:
+                value = self._evaluate_expression(iterable, context)
+            except Exception:
+                return []
+        return list(value) if isinstance(value, (list, tuple)) else []
+
     def _render_parts(self, parts: List[Union[str, None]], context: Dict[str, Any]) -> str:
         """Render a list of template parts with the given context."""
         temp_parser = TemplateParser('')

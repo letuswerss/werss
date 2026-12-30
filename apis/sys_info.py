@@ -78,7 +78,7 @@ async def system_resources(
             code=50002,
             message=f"获取系统资源失败: {str(e)}"
         )
-from core.article_lax import ARTICLE_INFO,laxArticle
+from core.article_lax import laxArticle
 from .ver import API_VERSION
 from core.base import VERSION as CORE_VERSION,LATEST_VERSION
 @router.get("/info", summary="获取系统信息")
@@ -97,6 +97,11 @@ async def get_system_info(
     try:
       
         wx_cfg.reload()
+        login_info = getLoginInfo() or {}
+        safe_login_info = {
+            key: value for key, value in login_info.items()
+            if key.lower() not in {"token", "cookie", "cookies", "password", "secret"}
+        }
         # 获取系统信息
         system_info = {
             'os': {
@@ -116,12 +121,12 @@ async def get_system_info(
             'latest_version':LATEST_VERSION,
             'need_update':CORE_VERSION != LATEST_VERSION,
             "wx":{
-                'token':wx_cfg.get('token',''),
+                'token': '已配置' if wx_cfg.get('token','') else '未配置',
                 'expiry_time':wx_cfg.get('expiry.expiry_time','') if getStatus() else "",
-                "info":getLoginInfo(),
+                "info":safe_login_info,
                 "login":getStatus(),
             },
-            "article":ARTICLE_INFO,
+            "article":laxArticle(),
             'queue':TaskQueue.get_queue_info(),
             "scheduler": {
                 "mps": mps_scheduler.get_scheduler_status() if hasattr(mps_scheduler, 'get_scheduler_status') else {"running": False, "job_count": 0, "next_run_times": []},

@@ -200,10 +200,8 @@ def re_extract_all_tags(
     session = DB.get_session()
     
     try:
-        # 调试：显示数据库连接信息
-        # 注意：DB 是已经实例化的全局对象，不是类
-        db_config = DB.connection_str if hasattr(DB, 'connection_str') else cfg.get("db", "") or ""
-        print_info(f"📌 数据库连接: {db_config[:50]}..." if len(db_config) > 50 else f"📌 数据库连接: {db_config}")
+        # 不输出数据库连接串，避免密码进入日志。
+        print_info("数据库连接已配置（连接信息已脱敏）")
         
         # 使用原生 SQL 查询，避免 ORM 问题
         from sqlalchemy import text

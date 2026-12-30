@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+import os
 import jwt
 import bcrypt
 from functools import wraps
@@ -14,7 +15,9 @@ from passlib.context import CryptContext
 import json
 
 DB=db.Db(tag="用户连接")
-SECRET_KEY = cfg.get("secret","csol2025")  # 生产环境应使用更安全的密钥
+SECRET_KEY = os.getenv("WERSS_JWT_SECRET") or cfg.get("secret")
+if not SECRET_KEY:
+    raise RuntimeError("缺少 WERSS_JWT_SECRET（或配置项 secret），拒绝使用默认 JWT 密钥启动")
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = int(cfg.get("token_expire_minutes",30))
 
@@ -55,27 +58,21 @@ def get_login_attempts(username: str) -> int:
     return _login_attempts.get(username, 0)
 
 def get_user(username: str) -> Optional[dict]:
-    """从数据库获取用户，带缓存功能"""
-    # 先检查缓存
-    if username in _user_cache:
-        return _user_cache[username]
-        
+    """从数据库获取用户；角色/权限变更立即生效，不使用进程缓存。"""
     session = DB.get_session()
     try:
         user = session.query(DBUser).filter(DBUser.username == username).first()
         if user:
-            # 转换为字典并存入缓存
             user_dict = user.__dict__.copy()
-            # 移除 SQLAlchemy 内部属性（如 _sa_instance_state）
             user_dict.pop('_sa_instance_state', None)
-            user_dict=User(**user_dict)
-            _user_cache[username] = user_dict
-            return user_dict
+            return User(**user_dict)
         return None
     except Exception as e:
         from core.print import print_error
         print_error(f"获取用户错误: {str(e)}")
         return None
+    finally:
+        session.close()
         
 def clear_user_cache(username: str):
     """清除指定用户的缓存"""
@@ -223,16 +220,10 @@ async def get_current_user(
             if username is None:
                 raise credentials_exception
             
-            # 尝试从数据库获取用户，如果不存在则使用默认值（仅验证 token 有效性）
+            # 令牌有效也必须对应用户仍存在，删除/禁用用户后立即失效。
             user = get_user(username)
             if user is None:
-                # Token 有效但数据库中没有用户，返回默认用户信息（允许 API 访问）
-                return {
-                    "username": username,
-                    "role": "user",
-                    "permissions": None,
-                    "original_user": None
-                }
+                raise credentials_exception
                 
             return {
                 "username": user.username,

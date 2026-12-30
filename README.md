@@ -381,8 +381,12 @@ cp config.example.yaml config.yaml
 ```bash
 export WERSS_USERNAME=admin
 export WERSS_PASSWORD=your_password
+export WERSS_JWT_SECRET=$(openssl rand -hex 32)
+export ENCRYPTION_KEY=$(openssl rand -hex 32)
 export DB=sqlite:///data/db.db
 ```
+
+安全说明：`WERSS_JWT_SECRET` 与 `ENCRYPTION_KEY` 必须显式配置，服务不再使用内置默认密钥；初始化只创建新用户，不会在每次启动时重置已有用户密码。历史 HMAC+明文配置仍可读取，下一次保存会改为 AES-256-GCM 密文。
 
 #### 6. 初始化数据库
 

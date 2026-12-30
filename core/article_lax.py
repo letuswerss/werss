@@ -1,34 +1,28 @@
-from core.models import Article,Feed,DATA_STATUS
+from core.models import Article, Feed, DATA_STATUS
 from core.db import DB
-import json
-class ArticleInfo():
-    #没有内容的文章数量
-    no_content_count:int=0
-    #有内容的文章数量
-    has_content_count:int=0
-    #所有文章数量
-    all_count:int=0
-    #不正常的文章数量
-    wrong_count:int=0
-    #公众号总数
-    mp_all_count:int=0
+
+
+class ArticleInfo:
+    """文章统计快照。"""
+
+    def __init__(self):
+        self.no_content_count = 0
+        self.has_content_count = 0
+        self.all_count = 0
+        self.wrong_count = 0
+        self.mp_all_count = 0
+
+
 def laxArticle():
-    info=ArticleInfo()
-    session=DB.get_session()
-    #获取没有内容的文章数量
-    info.no_content_count=session.query(Article).filter(Article.content == None).count()
-    #所有文章数量
-    info.all_count=session.query(Article).count()
-    #有内容的文章数量
-    info.has_content_count=info.all_count-info.no_content_count
-
-    #获取删除的文章
-    info.wrong_count=session.query(Article).filter(Article.status !=DATA_STATUS.ACTIVE ).count()
-
-    #公众号总数
-    info.mp_all_count=session.query(Feed).distinct(Feed.id).count()
-    # session.close()
-    return info.__dict__
-    pass
-ARTICLE_INFO=laxArticle()
-print(ARTICLE_INFO)
+    """按需查询文章统计，避免模块导入时访问数据库。"""
+    info = ArticleInfo()
+    session = DB.get_session()
+    try:
+        info.no_content_count = session.query(Article).filter(Article.content == None).count()
+        info.all_count = session.query(Article).count()
+        info.has_content_count = info.all_count - info.no_content_count
+        info.wrong_count = session.query(Article).filter(Article.status != DATA_STATUS.ACTIVE).count()
+        info.mp_all_count = session.query(Feed).distinct(Feed.id).count()
+        return info.__dict__
+    finally:
+        session.close()

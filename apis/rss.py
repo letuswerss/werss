@@ -5,7 +5,9 @@ from core.db import DB
 from core.rss import RSS
 from core.models.feed import Feed
 import json
+from html import escape
 from .base import success_response, error_response
+from core.html_safety import sanitize_html
 from core.auth import get_current_user
 from core.config import cfg
 from apis.base import format_search_kw
@@ -140,8 +142,13 @@ async def get_rss_feed(content_id: str):
     </body>
     </html>
     '''
-    text=rss.add_logo_prefix_to_urls(content['content'])
-    html=html.format(title=title,text=text,source=content['mp_name'],publish_time=content['publish_time'])
+    text=sanitize_html(rss.add_logo_prefix_to_urls(content['content']))
+    html=html.format(
+        title=escape(str(title)),
+        text=text,
+        source=escape(str(content['mp_name'])),
+        publish_time=escape(str(content['publish_time']))
+    )
     return Response(
             content=html,
             media_type="text/html"

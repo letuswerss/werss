@@ -91,6 +91,7 @@ export interface ScatterPlotProps {
   showTooltip?: boolean
   onNodeClick?: (node: VisualizationNode) => void
   onNodeHover?: (node: VisualizationNode | null) => void
+  onRefresh?: () => void | Promise<void>
   className?: string
 }
 
